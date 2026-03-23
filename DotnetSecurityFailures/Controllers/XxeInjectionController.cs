@@ -156,11 +156,11 @@ public class XxeInjectionController : VulnerabilityDemoControllerBase
 
         try
         {
-            // VULNERABLE: XmlReaderSettings with DTD processing enabled
+            // SECURE: DTD processing prohibited and XmlResolver set to null
             var settings = new XmlReaderSettings
             {
-                DtdProcessing = DtdProcessing.Parse, // DANGEROUS!
-                XmlResolver = new XmlUrlResolver() // DANGEROUS!
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null
             };
 
             using var stringReader = new StringReader(request.XmlContent);
