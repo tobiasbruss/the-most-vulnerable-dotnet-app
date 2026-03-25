@@ -72,7 +72,15 @@ public class ZipSlipController : VulnerabilityDemoControllerBase
                         WasExtracted = false
                     });
 
-                    // VULNERABLE: Extract file WITHOUT validation
+                    if (isTraversal)
+                    {
+                        warnings.Add($"ZIP SLIP BLOCKED: '{entry.FullName}' escapes target directory!");
+                        warnings.Add($"Target: {normalizedTargetDir}");
+                        warnings.Add($"Resolved to: {fullPath}");
+                        warnings.Add($"File was NOT extracted.");
+                        continue;
+                    }
+
                     try
                     {
                         var directoryPath = Path.GetDirectoryName(fullPath);
@@ -82,16 +90,8 @@ public class ZipSlipController : VulnerabilityDemoControllerBase
                         }
 
                         entry.ExtractToFile(fullPath, overwrite: true);
-                        
-                        extractedFiles[extractedFiles.Count - 1].WasExtracted = true;
 
-                        if (isTraversal)
-                        {
-                            warnings.Add($"ZIP SLIP DETECTED: '{entry.FullName}' escapes target directory!");
-                            warnings.Add($"Target: {normalizedTargetDir}");
-                            warnings.Add($"Resolved to: {fullPath}");
-                            warnings.Add($"FILE WAS WRITTEN TO DISK!");
-                        }
+                        extractedFiles[extractedFiles.Count - 1].WasExtracted = true;
                     }
                     catch (Exception ex)
                     {
