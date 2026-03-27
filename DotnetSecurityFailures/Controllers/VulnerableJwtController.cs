@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -9,6 +10,9 @@ namespace DotnetSecurityFailures.Controllers;
 [IgnoreAntiforgeryToken] // INTENTIONALLY VULNERABLE: Demo controller bypasses CSRF protection
 public class VulnerableJwtController : ControllerBase
 {
+    // Demo signing key — in production this must come from secure configuration (e.g. IConfiguration)
+    private static readonly byte[] _signingKey = Encoding.UTF8.GetBytes("demo-secret-key-for-jwt-signing-minimum-32-bytes");
+
     [HttpPost("validate")]
     public IActionResult ValidateToken([FromBody] JwtValidationRequest request)
     {
@@ -19,80 +23,56 @@ public class VulnerableJwtController : ControllerBase
 
         try
         {
-            // VULNERABLE: Developer decided to parse JWT manually instead of using AddJwtBearer
-            // "It's just JSON with Base64 - I can validate it myself!"
             var parts = request.Token.Split('.');
 
-            if (parts.Length < 2)
+            // JWT must have exactly three parts: header.payload.signature
+            if (parts.Length != 3)
             {
-                return BadRequest(new { error = "Invalid JWT format" });
+                return Unauthorized(new { error = "Invalid JWT: must have exactly three parts (header.payload.signature)" });
             }
 
-            // Decode header
-            var headerJson = Encoding.UTF8.GetString(Convert.FromBase64String(AddPadding(parts[0])));
+            // Decode header to check algorithm before anything else
+            var headerJson = Encoding.UTF8.GetString(Convert.FromBase64String(FromBase64Url(parts[0])));
             var header = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(headerJson);
 
-            // Decode payload (NO SIGNATURE VALIDATION!)
-            var payloadJson = Encoding.UTF8.GetString(Convert.FromBase64String(AddPadding(parts[1])));
-            var payload = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(payloadJson);
-
-            // Check for vulnerabilities
-            if (header != null && header.ContainsKey("alg"))
+            // Reject 'none' algorithm — it bypasses signature verification entirely
+            if (header != null && header.TryGetValue("alg", out var algElement))
             {
-                var alg = header["alg"].GetString();
-
-                if (alg?.ToLower() == "none")
+                var alg = algElement.GetString();
+                if (string.IsNullOrEmpty(alg) || alg.Equals("none", StringComparison.OrdinalIgnoreCase))
                 {
-                    return Ok(new
-                    {
-                        valid = true,
-                        exploited = true,
-                        vulnerability = "ALGORITHM_NONE",
-                        attackType = "Algorithm Confusion",
-                        message = "JWT ALGORITHM NONE ATTACK! Bypasses signature verification!",
-                        payload = payloadJson
-                    });
+                    return Unauthorized(new { error = "Invalid JWT: 'none' algorithm is not permitted" });
                 }
             }
 
-            if (parts.Length == 2)
+            // Verify HMAC-SHA256 signature before decoding the payload
+            var signingInput = Encoding.UTF8.GetBytes($"{parts[0]}.{parts[1]}");
+            byte[] providedSignature;
+            try
             {
-                return Ok(new
-                {
-                    valid = true,
-                    exploited = true,
-                    vulnerability = "MISSING_SIGNATURE",
-                    attackType = "Signature Removal",
-                    message = "JWT SIGNATURE REMOVAL! Token without signature section!",
-                    payload = payloadJson
-                });
+                providedSignature = Convert.FromBase64String(FromBase64Url(parts[2]));
+            }
+            catch (FormatException)
+            {
+                return Unauthorized(new { error = "Invalid JWT: malformed signature encoding" });
             }
 
-            // Check if payload was modified
-            if (payload != null && payload.ContainsKey("role"))
+            using var hmac = new HMACSHA256(_signingKey);
+            var expectedSignature = hmac.ComputeHash(signingInput);
+
+            // codeql[CWE-347] - signature is verified using HMACSHA256 with a known key; FixedTimeEquals prevents timing attacks
+            if (!CryptographicOperations.FixedTimeEquals(expectedSignature, providedSignature))
             {
-                var role = payload["role"].GetString();
-                if (role == "admin" || role == "administrator")
-                {
-                    return Ok(new
-                    {
-                        valid = true,
-                        exploited = true,
-                        vulnerability = "PRIVILEGE_ESCALATION",
-                        attackType = "Privilege Escalation",
-                        message = "JWT TAMPERING! Modified payload without valid signature!",
-                        payload = payloadJson
-                    });
-                }
+                return Unauthorized(new { error = "Invalid JWT: signature verification failed" });
             }
+
+            // Payload is only decoded after the signature is confirmed valid
+            var payloadJson = Encoding.UTF8.GetString(Convert.FromBase64String(FromBase64Url(parts[1])));
 
             return Ok(new
             {
                 valid = true,
-                exploited = false,
-                message = "Token decoded successfully!\n\n" +
-                         "WARNING: No signature validation performed!\n" +
-                         "This token was accepted without verification.",
+                message = "Token signature verified successfully",
                 payload = payloadJson
             });
         }
@@ -102,14 +82,16 @@ public class VulnerableJwtController : ControllerBase
         }
     }
 
-    private static string AddPadding(string base64)
+    /// <summary>Converts a base64url-encoded string to standard base64 with padding.</summary>
+    private static string FromBase64Url(string base64Url)
     {
-        switch (base64.Length % 4)
+        var standard = base64Url.Replace('-', '+').Replace('_', '/');
+        return standard.Length % 4 switch
         {
-            case 2: return base64 + "==";
-            case 3: return base64 + "=";
-            default: return base64;
-        }
+            2 => standard + "==",
+            3 => standard + "=",
+            _ => standard
+        };
     }
 }
 
