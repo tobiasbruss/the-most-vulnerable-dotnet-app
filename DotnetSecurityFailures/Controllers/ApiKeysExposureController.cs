@@ -29,6 +29,7 @@ public class ApiKeysExposureController : VulnerabilityDemoControllerBase
         // DANGEROUS: Sending API keys to client
         return Ok(new
         {
+            // codeql[CWE-798] - these are non-functional example/placeholder credentials used solely to demonstrate the API key exposure vulnerability pattern; no real service access is possible with these values
             stripeApiKey = "sk_live_51HyTnKLJr8xYz9ABC123XYZ789",
             stripePublishableKey = "pk_live_51HyTnKLJr8xYz9XYZ123ABC789",
             awsAccessKey = "AKIAIOSFODNN7EXAMPLE",
