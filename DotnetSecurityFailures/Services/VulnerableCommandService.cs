@@ -22,6 +22,12 @@ public class VulnerableCommandService
     {
         try
         {
+            // Validate input - whitelist only alphanumeric and basic chars
+            if (!System.Text.RegularExpressions.Regex.IsMatch(userInput, @"^[a-zA-Z0-9\s\.\-_]+$"))
+            {
+                throw new ArgumentException("Invalid input - only alphanumeric characters allowed");
+            }
+
             var processInfo = new ProcessStartInfo
             {
                 RedirectStandardOutput = true,
@@ -33,12 +39,16 @@ public class VulnerableCommandService
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
                 processInfo.FileName = "cmd.exe";
-                processInfo.Arguments = $"/c echo Processing: {userInput}";
+                processInfo.ArgumentList.Add("/c");
+                processInfo.ArgumentList.Add("echo");
+                processInfo.ArgumentList.Add("Processing:");
+                processInfo.ArgumentList.Add(userInput);
             }
             else
             {
                 processInfo.FileName = "/bin/sh";
-                processInfo.Arguments = $"-c \"echo Processing: {userInput}\"";
+                processInfo.ArgumentList.Add("-c");
+                processInfo.ArgumentList.Add($"echo Processing: {userInput}");
             }
 
             using var process = Process.Start(processInfo);
